@@ -51,7 +51,6 @@ app.*.map.json
 /android/unityLibrary/
 
 # Generated files and local configuration
-/build/
 /.dart_tool/
 /android/.gradle/
 /android/local.properties
