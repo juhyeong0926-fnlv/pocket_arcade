@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1074385413268",
+    "project_id": "pocket-arcade-3d7f9",
+    "storage_bucket": "pocket-arcade-3d7f9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1074385413268:android:68bc03dce9cd4e742e8081",
+        "android_client_info": {
+          "package_name": "com.example.four_unity_games_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXiRUxWcUl3tBagA39YSXVWqh60vWuhkE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

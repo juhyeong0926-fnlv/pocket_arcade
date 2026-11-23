@@ -1,0 +1,55 @@
+rules_version = '2';
+
+// 앱이 Firestore에 직접 접근하므로, 이 규칙이 서버의 검증 역할을 한다.
+// - 다른 유저의 점수 수정과 최고점 하향을 막는다.
+// - 앱이 보내는 점수 자체의 위조는 막지 못한다. (시연용 범위에서 감수)
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function validScore(score) {
+      return score is int && score >= 0;
+    }
+
+    // 유저 정보: 본인 문서만 만들 수 있다.
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if isOwner(uid);
+
+      // 모든 플레이 기록: 본인만 쓰고 읽는다.
+      match /records/{recordId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && validScore(request.resource.data.score);
+      }
+    }
+
+    // 닉네임 중복 방지: 닉네임이 문서 ID. 한 번 만들면 바꾸거나 지울 수 없다.
+    match /nicknames/{nickname} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && nickname.size() >= 2
+        && nickname.size() <= 12
+        && request.resource.data.uid == request.auth.uid;
+    }
+
+    // 게임 목록(콘솔에서 입력)과 게임별 랭킹
+    match /games/{gameCode} {
+      allow read: if signedIn();
+
+      match /highScores/{uid} {
+        allow read: if signedIn();
+        allow create: if isOwner(uid)
+          && validScore(request.resource.data.highScore)
+          && exists(/databases/$(database)/documents/games/$(gameCode));
+        allow update: if isOwner(uid)
+          && validScore(request.resource.data.highScore)
+          && request.resource.data.highScore > resource.data.highScore;
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "pocket-arcade-3d7f9",
+          "appId": "1:1074385413268:android:68bc03dce9cd4e742e8081",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "pocket-arcade-3d7f9",
+          "configurations": {
+            "android": "1:1074385413268:android:68bc03dce9cd4e742e8081"
+          }
+        }
+      }
+    }
+  }
+}
