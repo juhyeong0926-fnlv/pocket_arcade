@@ -36,6 +36,12 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_embed_unity: ^2.0.0
 
+  # TODO(Firebase): Firebase 연결 때 터미널에서 아래 명령을 실행하면 이 자리에 3개 패키지가 추가된다.
+  #   flutter pub add firebase_core firebase_auth cloud_firestore
+
+  # Unity 게임이 저장한 점수 파일(GoldProduction.json 등)의 위치 찾기
+  path_provider: ^2.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

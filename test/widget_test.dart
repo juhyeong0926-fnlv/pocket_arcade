@@ -1,30 +1,19 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:four_unity_games_app/main.dart';
+// 프로젝트 이름(package:...)과 상관없이 동작하도록 상대 경로로 불러온다.
+// ignore: avoid_relative_lib_imports
+import '../lib/backend/unity_score_bridge.dart';
 
+// Flutter가 처음 만들어 주는 카운터 테스트(MyApp)는 이 앱에 맞지 않아 이 파일로 바꾼다.
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  test('Unity 점수 메시지를 해석한다', () {
+    final msg = UnityScoreBridge.parse('{"gameCode":"IDLE","score":1500}');
+    expect(msg?.gameCode, 'IDLE');
+    expect(msg?.score, 1500);
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  test('형식이 틀린 메시지는 무시한다', () {
+    expect(UnityScoreBridge.parse('scene_loaded'), isNull);
+    expect(UnityScoreBridge.parse('{"gameCode":"IDLE","score":-1}'), isNull);
   });
 }
