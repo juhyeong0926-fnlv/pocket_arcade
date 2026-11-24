@@ -10,6 +10,9 @@ import '../models/unity_score_file.dart';
 /// 주의: gameCode는 Unity가 보내는 값, Firestore의 games/{gameCode}와 정확히 같아야 한다.
 /// 아래 값(RHYTHM, SHOOTER, IDLE, PLATFORMER)은 임시이므로 Unity 담당과 맞춰 확정한다.
 ///
+/// [현재] 게임 연결은 따로 진행하므로 4개 게임 모두 inUnityBuild: false (카드를 누르면 "게임 준비 중" 화면).
+/// 게임을 연결할 때 true로 바꾼다. 아래는 연결한 뒤의 설명이다.
+///
 /// [팀원 테스트 방식] 각자 자기 Unity 게임 브랜치를 android/unityLibrary로 내보내고(팀원 실습 가이드),
 /// 그 게임의 첫 씬이 Unity 화면에 열린다. 그래서 4개 게임 모두 inUnityBuild: true로 두고,
 /// 테스트할 때는 "자기 게임의 카드"를 누른다. (다른 카드를 눌러도 내보낸 게임이 열리지만
@@ -29,7 +32,7 @@ class GameCatalog {
       onColor: Colors.white,
       icon: Icons.music_note_rounded,
       orientation: GameOrientation.portrait, // 세로 화면 (게임에 맞게 변경)
-      inUnityBuild: true,
+      inUnityBuild: false,
     ),
     GameInfo(
       gameCode: 'SHOOTER',
@@ -39,7 +42,7 @@ class GameCatalog {
       onColor: Colors.white,
       icon: Icons.rocket_launch_rounded,
       orientation: GameOrientation.portrait, // 세로 화면 (게임에 맞게 변경)
-      inUnityBuild: true,
+      inUnityBuild: false,
     ),
     GameInfo(
       gameCode: 'IDLE',
@@ -49,7 +52,7 @@ class GameCatalog {
       onColor: Color(0xFF1E6B3A),
       icon: Icons.bubble_chart_rounded,
       orientation: GameOrientation.landscape, // 가로 화면
-      inUnityBuild: true,
+      inUnityBuild: false,
       unityHandlesBack: true, // 뒤로가기 = 게임 안의 옵션 창 열기/닫기
       // 점수 = Unity가 저장하는 GoldProduction.json의 총 골드 생산량
       scoreFile: UnityScoreFile(
@@ -65,7 +68,7 @@ class GameCatalog {
       onColor: Colors.white,
       icon: Icons.directions_run_rounded,
       orientation: GameOrientation.portrait, // 세로 화면 (게임에 맞게 변경)
-      inUnityBuild: true,
+      inUnityBuild: false,
     ),
   ];
 
