@@ -212,8 +212,9 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
                 ),
               ),
             // 개발 중 Unity 점수 메시지를 흉내 내어 결과 화면을 확인하는 임시 버튼 (릴리스 빌드에서는 숨김).
-            // 점수 파일을 쓰는 게임은 실제 점수로 결과가 나오므로 표시하지 않는다.
-            if (kDebugMode && widget.game.scoreFile == null)
+            // 실제 Unity 게임이 열리는 경우(inUnityBuild)와 점수 파일을 쓰는 게임은 실제 점수로 결과가 나오므로
+            // 표시하지 않는다. (임의 점수가 실제 플레이로는 갱신할 수 없는 최고 점수로 남는 것을 막기 위함)
+            if (kDebugMode && !widget.game.inUnityBuild && widget.game.scoreFile == null)
               SafeArea(
                 child: Align(
                   alignment: Alignment.bottomRight,
