@@ -67,7 +67,7 @@ class GameCatalog {
       color: Color(0xFFFF5F96),
       onColor: Colors.white,
       icon: Icons.directions_run_rounded,
-      orientation: GameOrientation.portrait, // 세로 화면 (게임에 맞게 변경)
+      orientation: GameOrientation.landscape, // 세로 화면 (게임에 맞게 변경)
       inUnityBuild: false,
     ),
   ];
