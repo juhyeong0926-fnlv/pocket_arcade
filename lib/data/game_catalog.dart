@@ -31,8 +31,8 @@ class GameCatalog {
       color: Color(0xFFFFA500),
       onColor: Colors.white,
       icon: Icons.music_note_rounded,
-      orientation: GameOrientation.portrait, // 세로 화면 (게임에 맞게 변경)
-      inUnityBuild: false,
+      orientation: GameOrientation.landscape, // 가로 화면
+      inUnityBuild: true,
     ),
     GameInfo(
       gameCode: 'SHOOTER',
@@ -42,7 +42,7 @@ class GameCatalog {
       onColor: Colors.white,
       icon: Icons.rocket_launch_rounded,
       orientation: GameOrientation.portrait, // 세로 화면 (게임에 맞게 변경)
-      inUnityBuild: false,
+      inUnityBuild: true,
     ),
     GameInfo(
       gameCode: 'IDLE',
@@ -52,7 +52,7 @@ class GameCatalog {
       onColor: Color(0xFF1E6B3A),
       icon: Icons.bubble_chart_rounded,
       orientation: GameOrientation.landscape, // 가로 화면
-      inUnityBuild: false,
+      inUnityBuild: true,
       unityHandlesBack: true, // 뒤로가기 = 게임 안의 옵션 창 열기/닫기
       // 점수 = Unity가 저장하는 GoldProduction.json의 총 골드 생산량
       scoreFile: UnityScoreFile(
@@ -68,7 +68,7 @@ class GameCatalog {
       onColor: Colors.white,
       icon: Icons.directions_run_rounded,
       orientation: GameOrientation.landscape, // 세로 화면 (게임에 맞게 변경)
-      inUnityBuild: false,
+      inUnityBuild: true,
     ),
   ];
 

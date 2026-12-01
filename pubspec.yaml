@@ -44,6 +44,10 @@ dependencies:
   firebase_auth: ^7.1.0
   cloud_firestore: ^7.2.0
 
+dependency_overrides:
+  flutter_embed_unity_6000_0_android:
+    path: packages/flutter_embed_unity_6000_0_android
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

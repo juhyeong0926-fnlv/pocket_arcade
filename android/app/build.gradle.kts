@@ -1,3 +1,5 @@
+import java.util.Properties
+
 dependencies {
     implementation(project(":unityLibrary"))
 }
@@ -53,4 +55,18 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+val localProperties = Properties().apply {
+    rootProject.file("local.properties").inputStream().use { load(it) }
+}
+if (!localProperties.getProperty("gradle.buildDir").isNullOrBlank()) {
+    val copyFlutterApkForRun = tasks.register<org.gradle.api.tasks.Copy>("copyFlutterApkForRun") {
+        from(layout.buildDirectory.dir("outputs/flutter-apk"))
+        into(rootProject.file("../build/app/outputs/flutter-apk"))
+        include("app-debug.apk")
+    }
+    tasks.matching { it.name == "assembleDebug" }.configureEach {
+        finalizedBy(copyFlutterApkForRun)
+    }
 }

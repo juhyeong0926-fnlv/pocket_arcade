@@ -53,6 +53,8 @@ app.*.map.json
 # Generated files and local configuration
 /.dart_tool/
 /android/.gradle/
+/android/.kotlin/
+/android/build/
 /android/local.properties
 
 # Credentials

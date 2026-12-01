@@ -191,12 +191,11 @@ packages:
     source: hosted
     version: "2.0.0"
   flutter_embed_unity_6000_0_android:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: flutter_embed_unity_6000_0_android
-      sha256: "60856ba16b0e68111d569c9b2aad00d178ddeac24d670725953bd3c5c6e2de67"
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/flutter_embed_unity_6000_0_android"
+      relative: true
+    source: path
     version: "2.0.0"
   flutter_embed_unity_platform_interface:
     dependency: transitive

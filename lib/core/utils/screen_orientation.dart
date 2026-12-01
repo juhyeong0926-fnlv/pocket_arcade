@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/game_orientation.dart';
@@ -12,16 +13,37 @@ import '../../models/game_orientation.dart';
 class ScreenOrientation {
   ScreenOrientation._();
 
+  static const _channel = MethodChannel('pocket_arcade/orientation');
+  static int _revision = 0;
+
+  static Future<void> _setUnityGameActive(bool active) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod<void>('setUnityGameActive', {'active': active});
+    } on MissingPluginException {
+      debugPrint('Android orientation guard is missing. Fully rebuild the app.');
+    }
+  }
+
   /// 앱 화면 방향: 세로 고정 + 상태바·내비게이션바 표시
   static Future<void> useAppOrientation() async {
+    final revision = ++_revision;
+    // Block Unity's delayed requests before asking Android for portrait.
+    await _setUnityGameActive(false);
+    if (revision != _revision) return;
     await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    if (revision != _revision) return;
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
   /// 게임 화면 방향: 게임에 정해 둔 방향 + 시스템 바를 숨긴 전체 화면
   /// (숨긴 바는 화면 끝을 쓸어내리면 잠깐 나타난다.)
   static Future<void> useGameOrientation(GameOrientation orientation) async {
+    final revision = ++_revision;
+    await _setUnityGameActive(true);
+    if (revision != _revision) return;
     await SystemChrome.setPreferredOrientations(_toDevice(orientation));
+    if (revision != _revision) return;
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 

@@ -36,41 +36,79 @@ class GamePlayScreen extends StatefulWidget {
 }
 
 class _GamePlayScreenState extends State<GamePlayScreen> {
+  static _GamePlayScreenState? _orientationOwner;
+
+  Future<void> _applyGameOrientation() async {
+    if (_finished || _closing || !identical(_orientationOwner, this)) return;
+    await ScreenOrientation.useGameOrientation(widget.game.orientation);
+  }
+
+  Future<void> _restoreAppOrientation() async {
+    // A disposed/replaced route must not turn a newer game back to portrait.
+    if (!identical(_orientationOwner, this)) return;
+    _orientationOwner = null;
+    await ScreenOrientation.useAppOrientation();
+  }
+
+  Future<void> _onUnitySceneReady() async {
+    _reapplyTimer?.cancel();
+    await _applyGameOrientation();
+  }
+
   /// 결과 화면으로 이미 넘어갔는지 (메시지가 두 번 와도 한 번만 이동)
   bool _finished = false;
+  bool _closing = false;
 
   /// Unity가 켜진 뒤 방향을 한 번 더 맞추는 타이머 (아래 initState 설명)
   Timer? _reapplyTimer;
+
+  // 방향 전환은 처음에만 기다린다. Unity가 화면을 다시 돌려도 뷰를 제거하지 않는다.
+  bool _unityViewReady = false;
 
   @override
   void initState() {
     super.initState();
     // 게임 화면이 열리면 이 게임의 방향(세로/가로)으로 바꾼다.
-    ScreenOrientation.useGameOrientation(widget.game.orientation);
+    _orientationOwner = this;
+    _applyGameOrientation();
 
     // Unity는 처음 켜질 때 Unity 프로젝트의 Player Settings(Default Orientation)대로 방향을 바꿀 수 있다.
-    // 그래서 Unity가 켜질 시간이 지난 뒤 이 게임의 방향을 한 번 더 적용한다.
-    // (Unity 쪽 Default Orientation을 Auto Rotation으로 두면 이 과정 없이도 Flutter 설정을 따른다.)
+    // 초기화가 지연되어도 실행 요청을 보낼 수 있도록 3초 뒤 뷰 생성을 허용한다.
+    // 실제 씬 로딩 완료 시점에는 _onUnitySceneReady에서 방향을 다시 적용한다.
     if (widget.game.inUnityBuild) {
       _reapplyTimer = Timer(const Duration(seconds: 3), () {
-        if (mounted && !_finished) {
-          ScreenOrientation.useGameOrientation(widget.game.orientation);
+        if (mounted && !_finished && !_closing) {
+          _applyGameOrientation();
+          // 방향 전환이 지연되거나 적용되지 않아도 Unity 실행 요청을 전달한다.
+          if (!_unityViewReady) {
+            setState(() => _unityViewReady = true);
+          }
         }
       });
     }
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_unityViewReady || !widget.game.inUnityBuild) return;
+
+    final wantLandscape = widget.game.orientation == GameOrientation.landscape;
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    if (wantLandscape == isLandscape) _unityViewReady = true;
+  }
+
+  @override
   void dispose() {
     _reapplyTimer?.cancel();
-    // 어떤 방법으로 나가더라도 앱 화면은 다시 세로가 되도록 한 번 더 되돌린다.
-    ScreenOrientation.useAppOrientation();
+    unawaited(_restoreAppOrientation());
     super.dispose();
   }
 
   /// 뒤로가기 키를 눌렀을 때
   void _onBackPressed() {
-    if (_finished) return;
+    if (_finished || _closing) return;
     if (widget.game.inUnityBuild && widget.game.unityHandlesBack) {
       // 앱이 가로채지 않고 Unity 게임에 넘겨준다. (Unity의 Escape 입력과 같은 동작)
       UnityGameView.sendBackPressed();
@@ -81,6 +119,7 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
 
   /// "게임을 나갈까요?" 확인창. 나가기를 고르면 게임을 끝낸다.
   Future<void> _confirmExit() async {
+    if (_finished || _closing) return;
     final scoreFile = widget.game.scoreFile;
     final leave = await showDialog<bool>(
       context: context,
@@ -103,21 +142,22 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
         ],
       ),
     );
-    if (leave != true || !mounted || _finished) return;
+    if (leave != true || !mounted || _finished || _closing) return;
 
     if (scoreFile == null) {
-      // 화면이 닫히는 애니메이션 전에 먼저 세로로 되돌린다.
-      ScreenOrientation.useAppOrientation();
-      Navigator.of(context).pop();
+      await _returnToGames();
       return;
     }
 
     // Unity가 저장한 점수 파일(예: GoldProduction.json)을 읽어 결과 화면으로 간다.
-    _finished = true;
+    await _stopUnityGame();
+    if (!mounted || _finished) return;
     final score = await UnityScoreFileReader.read(scoreFile);
     if (!mounted) return;
     if (score == null) {
-      ScreenOrientation.useAppOrientation();
+      _finished = true;
+      await _restoreAppOrientation();
+      if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
       messenger.showSnackBar(
@@ -125,13 +165,34 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
       );
       return;
     }
-    _goToResult(score);
+    await _goToResult(score);
   }
 
-  /// 결과 화면으로 이동 (결과 화면은 세로)
-  void _goToResult(int score) {
+  Future<void> _stopUnityGame() async {
+    _closing = true;
+    _reapplyTimer?.cancel();
+    if (widget.game.inUnityBuild) {
+      await UnityGameView.stopGame(widget.game.gameCode);
+    }
+  }
+
+  Future<void> _returnToGames() async {
+    await _stopUnityGame();
+    if (!mounted || _finished) return;
     _finished = true;
-    ScreenOrientation.useAppOrientation();
+    await _restoreAppOrientation();
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  /// 게임 씬 정리를 마친 뒤 결과 화면으로 이동한다.
+  Future<void> _goToResult(int score) async {
+    if (_finished) return;
+    await _stopUnityGame();
+    if (!mounted || _finished) return;
+    _finished = true;
+    await _restoreAppOrientation();
+    if (!mounted) return;
     Navigator.pushReplacement(
       context,
       MaterialPageRoute<void>(
@@ -145,11 +206,16 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
   ///
   /// Unity 쪽에서는 게임이 끝날 때 SendToFlutter.Send("{\"gameCode\":\"IDLE\",\"score\":1500}") 처럼 보낸다.
   void _onUnityMessage(String message) {
-    if (_finished) return;
+    if (_finished || _closing) return;
 
-    // Unity가 첫 씬을 다 불러왔다는 메시지면 방향을 다시 맞춘다. (위 initState 설명)
+    // 엔진 최초 준비 신호. 각 게임의 준비 신호는 _onUnitySceneReady로 받는다.
     if (message == UnityGameView.sceneLoadedMessage) {
-      ScreenOrientation.useGameOrientation(widget.game.orientation);
+      _applyGameOrientation();
+      return;
+    }
+
+    if (message == 'return_to_games') {
+      unawaited(_returnToGames());
       return;
     }
 
@@ -163,30 +229,30 @@ class _GamePlayScreenState extends State<GamePlayScreen> {
     final parsed = UnityScoreBridge.parse(message);
     if (parsed == null || parsed.gameCode != widget.game.gameCode) return;
 
-    _goToResult(parsed.score);
+    unawaited(_goToResult(parsed.score));
   }
 
   /// 게임 화면 영역.
   ///
-  /// Unity가 실행 중에 화면 방향이 바뀌면(세로 → 가로) Unity 화면이 깨질 수 있다.
-  /// (일부만 그려지고 나머지가 검게/노랗게 남는 문제. Unity 쪽에도 같은 종류의 알려진 문제가 있다.)
-  /// 그래서 화면이 게임 방향으로 다 돌아간 뒤에 Unity 화면을 만든다. 그 전에는 검은 로딩 화면.
-  /// 나갈 때 세로로 바뀌기 시작하면 다시 로딩 화면이 되어 Unity가 세로 크기로 바뀌지 않게 한다.
+  /// 처음에는 게임 방향으로 바뀌기를 기다리되, 최대 3초 후에는 Unity 화면을 만든다.
+  /// 방향이 일치하지 않는 상태에서 무한 대기하면 Unity에 LoadGame 요청도 전달되지 않는다.
+  /// 생성한 뷰는 방향이 바뀌어도 유지하고, 결과 화면으로 나갈 때만 숨긴다.
   Widget _buildGameView(BuildContext context) {
     if (!widget.game.inUnityBuild) {
       return UnityViewPlaceholder(game: widget.game);
     }
 
-    final wantLandscape = widget.game.orientation == GameOrientation.landscape;
-    final isLandscape =
-        MediaQuery.orientationOf(context) == Orientation.landscape;
-    if (wantLandscape != isLandscape || _finished) {
+    if (!_unityViewReady || _finished) {
       return const ColoredBox(
         color: Colors.black,
         child: Center(child: CircularProgressIndicator(color: Colors.white70)),
       );
     }
-    return UnityGameView(game: widget.game, onMessage: _onUnityMessage);
+    return UnityGameView(
+      game: widget.game,
+      onMessage: _onUnityMessage,
+      onSceneReady: _onUnitySceneReady,
+    );
   }
 
   @override

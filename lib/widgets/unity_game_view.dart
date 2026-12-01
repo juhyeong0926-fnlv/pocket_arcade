@@ -1,80 +1,315 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_embed_unity/flutter_embed_unity.dart';
 
 import '../models/game_info.dart';
+import 'android_unity_surface.dart';
 
-/// android/unityLibrary에 들어 있는 Unity 게임을 화면에 보여주는 위젯 (flutter_embed_unity 사용).
-///
-/// - Unity는 앱 안에 하나만 있고, 한 번에 한 화면에만 그려진다.
-/// - 처음 표시될 때 Unity가 켜지며(몇 초 걸릴 수 있음) Unity 프로젝트의 첫 번째 씬이 열린다.
-/// - 이 위젯이 화면에서 사라지면 Unity는 자동으로 일시정지되고, 다시 표시되면 이어서 진행된다.
-///   (Unity는 앱을 끄기 전까지 종료되지 않으므로 게임을 다시 열면 이전 상태에서 이어진다.)
-/// - Unity가 보낸 메시지(SendToFlutter.Send)는 [onMessage]로 전달된다.
+/// Keeps the Unity engine reusable while each game scene has its own lifecycle.
 class UnityGameView extends StatefulWidget {
-  const UnityGameView({super.key, required this.game, required this.onMessage});
+  const UnityGameView({
+    super.key,
+    required this.game,
+    required this.onMessage,
+    required this.onSceneReady,
+  });
 
   final GameInfo game;
   final ValueChanged<String> onMessage;
+  final Future<void> Function() onSceneReady;
 
-  /// 게임 화면을 열 때 Unity의 [loaderObject](GameLoader.cs)에 gameCode를 보내 그 게임 씬을 열게 할지 여부.
-  /// - 최종 통합: 하나의 Unity에 4개 게임 씬 + 첫 씬 Bootstrap → 카드마다 자기 게임 씬이 열림
-  /// - 각자 테스트: Unity에 GameLoader.cs가 없거나 그 씬이 빌드에 없으면 Unity가 무시하므로 첫 씬(자기 게임)이 그대로 열림
   static const bool useSceneLoader = true;
-
-  /// 씬을 바꿔 주는 Unity 쪽 오브젝트 이름과 함수 이름 (Unity 담당과 맞출 값)
   static const String loaderObject = 'GameLoader';
   static const String loaderMethod = 'LoadGame';
-
-  /// 뒤로가기 키를 받는 Unity 쪽 오브젝트 이름과 함수 이름
-  /// (Unity의 Common/Scripts/FlutterBackButton.cs가 이 이름으로 자동 생성된다)
   static const String backButtonObject = 'FlutterBackButton';
   static const String backButtonMethod = 'OnBackPressed';
+  static const String exitGameMessage = 'exit_game';
+  static const String sceneLoadedMessage = 'scene_loaded';
 
-  /// 휴대폰 뒤로가기가 눌렸다고 Unity에 알린다.
-  /// Flutter 앱 안에서는 뒤로가기 키를 Flutter가 먼저 받아서 Unity의 Escape 입력이 생기지 않으므로 직접 전달한다.
+  static _UnityGameViewState? _activeState;
+  static int _nextSession = 0;
+
   static void sendBackPressed() {
     sendToUnity(backButtonObject, backButtonMethod, '');
   }
 
-  /// Unity 게임 안의 "나가기" 버튼을 눌렀을 때 Unity가 보내는 메시지
-  /// (Unity의 Common/Scripts/FlutterExitButton.cs가 보낸다)
-  static const String exitGameMessage = 'exit_game';
-
-  /// Unity가 처음 켜져 첫 씬을 다 불러왔을 때 보내는 메시지 (Unity의 Common/Scripts/GameLoader.cs가 보낸다)
-  static const String sceneLoadedMessage = 'scene_loaded';
+  /// Wait for scene cleanup before the Flutter game route is removed.
+  static Future<void> stopGame(String gameCode) async {
+    final state = _activeState;
+    if (state == null || state.widget.game.gameCode != gameCode) return;
+    await state.stopGame();
+  }
 
   @override
   State<UnityGameView> createState() => _UnityGameViewState();
 }
 
 class _UnityGameViewState extends State<UnityGameView> {
+  static const _presentationChannel = MethodChannel('pocket_arcade/unity_presentation');
+  late final String _sessionId;
+  int? _nativeViewId;
+  bool _mountNativeView = false;
+  bool _nativeViewCreated = false;
+  bool _checkingNativeFrame = false;
+  Timer? _requestTimer;
+  Timer? _stopTimer;
+  Timer? _presentationTimer;
+  Completer<void>? _stopped;
+  Future<void>? _stopFuture;
+  bool _sceneReady = !UnityGameView.useSceneLoader;
+  bool _stopping = false;
+  bool _preparingScene = false;
+  bool _gameStarted = false;
+  bool _uncoveredFrameRendered = false;
+  int _requests = 0;
+
+  String get _request => jsonEncode({
+    'gameCode': widget.game.gameCode,
+    'sessionId': _sessionId,
+  });
+
   @override
   void initState() {
     super.initState();
-    // Unity가 이미 켜져 있는 경우(두 번째로 게임을 열 때)에는 바로 전달된다.
-    // 처음 켜질 때는 씬이 아직 없어 전달되지 않으므로, 아래 scene_loaded 메시지를 받은 뒤 다시 보낸다.
+    _sessionId = '${DateTime.now().microsecondsSinceEpoch}_${++UnityGameView._nextSession}';
+    UnityGameView._activeState = this;
+    unawaited(_mountAfterRouteTransition());
+  }
+
+  bool get _routeIsVisible {
+    if (!_isCurrentSession ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return false;
+    }
+    final route = ModalRoute.of(context);
+    return route == null ||
+        (route.isCurrent &&
+            (route.animation == null ||
+                route.animation!.status == AnimationStatus.completed));
+  }
+
+  Future<void> _mountAfterRouteTransition() async {
+    // Paint the opaque loading route before native attachment can block Android's
+    // UI thread. Otherwise the last game-list/transition frame remains on screen.
+    while (_isCurrentSession) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!_routeIsVisible) continue;
+      setState(() => _mountNativeView = true);
+      if (defaultTargetPlatform != TargetPlatform.android) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _onNativeViewCreated());
+      }
+      return;
+    }
+  }
+
+  void _onNativeViewCreated([int? id]) {
+    if (!_isCurrentSession || _nativeViewCreated) return;
+    _nativeViewCreated = true;
+    _nativeViewId = id;
+    // Android's native factory already resumes Unity after it has attached it.
+    if (defaultTargetPlatform != TargetPlatform.android) resumeUnity();
     _requestGameScene();
+    _requestTimer = Timer.periodic(const Duration(milliseconds: 250), (timer) {
+      if (!_isCurrentSession || _sceneReady || _requests >= 32) {
+        timer.cancel();
+        return;
+      }
+      _requestGameScene();
+    });
   }
 
   void _requestGameScene() {
-    if (!UnityGameView.useSceneLoader) return;
-    sendToUnity(
-      UnityGameView.loaderObject,
-      UnityGameView.loaderMethod,
-      widget.game.gameCode,
-    );
+    if (!UnityGameView.useSceneLoader || _stopping || _sceneReady) return;
+    _requests++;
+    sendToUnity(UnityGameView.loaderObject, UnityGameView.loaderMethod, _request);
   }
 
   void _handleMessage(String message) {
+    if (message == 'game_stopped:$_sessionId') {
+      if (_stopped != null && !_stopped!.isCompleted) _stopped!.complete();
+      return;
+    }
+    if (_stopping) return;
+    if (message == 'game_ready:$_sessionId') {
+      _requestTimer?.cancel();
+      if (!mounted || _sceneReady || _preparingScene) return;
+      unawaited(_showReadyScene());
+      return;
+    }
+    if (message == 'game_started:$_sessionId') {
+      _gameStarted = true;
+      _presentationTimer?.cancel();
+      return;
+    }
+    if (message.startsWith('game_ready:') ||
+        message.startsWith('game_stopped:') ||
+        message.startsWith('game_started:')) {
+      return;
+    }
+    if (message == 'game_error:$_sessionId') {
+      _requestTimer?.cancel();
+      debugPrint('Unity could not load ${widget.game.gameCode}. Check the Unity scene list.');
+      return;
+    }
     if (message == UnityGameView.sceneLoadedMessage) _requestGameScene();
     widget.onMessage(message);
   }
 
+  bool get _isCurrentSession =>
+      mounted && !_stopping && identical(UnityGameView._activeState, this);
+
+  bool get _canPresent {
+    if (!_isCurrentSession || !_sceneReady || !_uncoveredFrameRendered) {
+      return false;
+    }
+    return _routeIsVisible;
+  }
+
+  Future<void> _showReadyScene() async {
+    _preparingScene = true;
+    try {
+      // Finish requesting the game's orientation before exposing the native view.
+      await widget.onSceneReady();
+      if (!_isCurrentSession) return;
+      setState(() => _sceneReady = true);
+      if (widget.game.gameCode != 'SHOOTER') return;
+
+      // Remove the loading cover in a Flutter frame before allowing gameplay.
+      // Also wait for the route's opening animation and a foreground app.
+      while (_isCurrentSession) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!_isCurrentSession) return;
+        if (!_canPresent) continue;
+        unawaited(_startPresentedGame());
+        if (_gameStarted) return;
+        _presentationTimer = Timer.periodic(
+          const Duration(milliseconds: 250),
+          (timer) {
+            if (!_isCurrentSession || _gameStarted) {
+              timer.cancel();
+              return;
+            }
+            unawaited(_startPresentedGame());
+          },
+        );
+        return;
+      }
+    } finally {
+      _preparingScene = false;
+    }
+  }
+
+  Future<void> _startPresentedGame() async {
+    if (!_canPresent || _gameStarted || _checkingNativeFrame) return;
+    _checkingNativeFrame = true;
+    try {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final id = _nativeViewId;
+        if (id == null) return;
+        final ready = await _presentationChannel.invokeMethod<bool>(
+          'isUnityFrameReady',
+          {'viewId': id},
+        );
+        if (!_canPresent || _gameStarted || ready != true) return;
+      }
+      sendToUnity(UnityGameView.loaderObject, 'StartPresentedGame', _request);
+    } on MissingPluginException {
+      _presentationTimer?.cancel();
+      debugPrint('Unity presentation bridge is missing. Fully rebuild the Android app.');
+    } on PlatformException catch (error) {
+      debugPrint('Unity native frame is not ready: ${error.code}');
+    } finally {
+      _checkingNativeFrame = false;
+    }
+  }
+
+  Future<void> stopGame() {
+    final pending = _stopFuture;
+    if (pending != null) return pending;
+    _stopping = true;
+    _requestTimer?.cancel();
+    _presentationTimer?.cancel();
+    if (mounted) setState(() => _sceneReady = false);
+    if (!_nativeViewCreated) return _stopFuture = Future<void>.value();
+    _stopped = Completer<void>();
+    resumeUnity();
+    final request = _request;
+    void requestExit() {
+      sendToUnity(UnityGameView.loaderObject, 'ExitGame', request);
+    }
+    requestExit();
+    _stopTimer = Timer.periodic(const Duration(milliseconds: 200), (_) => requestExit());
+    return _stopFuture = _waitForStop();
+  }
+
+  Future<void> _waitForStop() async {
+    try {
+      await _stopped!.future.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      debugPrint('Unity scene cleanup acknowledgement timed out for ${widget.game.gameCode}.');
+    } finally {
+      _stopTimer?.cancel();
+      // A late timeout from an old route must not pause a newer game.
+      if (UnityGameView._activeState == null ||
+          identical(UnityGameView._activeState, this)) {
+        pauseUnity();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _requestTimer?.cancel();
+    _presentationTimer?.cancel();
+    // Normal exits have already awaited cleanup; this also covers unexpected pops.
+    if (_stopFuture == null) {
+      _stopping = true;
+      _stopped = Completer<void>();
+      if (_nativeViewCreated) {
+        sendToUnity(UnityGameView.loaderObject, 'ExitGame', _request);
+        if (identical(UnityGameView._activeState, this)) pauseUnity();
+      }
+    }
+    if (identical(UnityGameView._activeState, this)) {
+      UnityGameView._activeState = null;
+    }
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: Colors.black,
-      child: EmbedUnity(onMessageFromUnity: _handleMessage),
+    if (_sceneReady && !_uncoveredFrameRendered) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_isCurrentSession && _sceneReady) _uncoveredFrameRendered = true;
+      });
+    }
+    if (!_mountNativeView) {
+      return const ColoredBox(
+        color: Colors.black,
+        child: Center(child: CircularProgressIndicator(color: Colors.white70)),
+      );
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (defaultTargetPlatform == TargetPlatform.android)
+          AndroidUnitySurface(
+            onMessage: _handleMessage,
+            onCreated: _onNativeViewCreated,
+          )
+        else
+          EmbedUnity(onMessageFromUnity: _handleMessage),
+        // Keep Unity mounted, but never show the previous game's cached frame.
+        if (!_sceneReady)
+          const ColoredBox(
+            color: Colors.black,
+            child: Center(child: CircularProgressIndicator(color: Colors.white70)),
+          ),
+      ],
     );
   }
 }
